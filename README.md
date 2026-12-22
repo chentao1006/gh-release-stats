@@ -16,4 +16,4 @@ This is a simple web-based tool to track and visualize download statistics for G
 - Includes a date view with a selectable calendar date range; it plots a stepped estimated daily average for each release period. Releases published on the same UTC date are combined; date filters clip the period without changing its average. Older releases may receive downloads after a newer release, so this is an approximation
 - Shows individual asset downloads and total downloads
 - Provides a detailed table of release information
-- Saves search history locally for quick re-querying
+- Saves search history and the selected chart view locally across page reloads

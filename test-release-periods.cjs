@@ -53,6 +53,21 @@ assert.equal(rendered.data.datasets.length,3);
 assert.equal(run("buildDateSeries([], '2026-12-01','2026-12-01')").points[0],null);
 console.log('PASS: date boundaries, partial range, same-day releases, missing days, chart view switching');
 
+// The view is restored from local storage and saved on a user selection.
+const storage = new Map();
+ctx.localStorage = {getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)};
+element('viewDate').handlers.click();
+assert.equal(storage.get('gh_release_stats_chart_view'),'date');
+vm.runInContext("chartView='release'; restoreChartView()",ctx);
+assert.equal(vm.runInContext('chartView',ctx),'date');
+assert.equal(element('viewDate').attrs['aria-pressed'],'true');
+element('viewRelease').handlers.click();
+assert.equal(storage.get('gh_release_stats_chart_view'),'release');
+storage.set('gh_release_stats_chart_view','invalid');
+vm.runInContext("restoreChartView()",ctx);
+assert.equal(vm.runInContext('chartView',ctx),'release');
+console.log('PASS: saved chart view, restored selection, safe default');
+
 // Deep links, reload, manual search and browser back/forward.
 (async function () {
     const events = {};

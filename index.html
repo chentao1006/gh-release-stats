@@ -128,6 +128,7 @@
         const UTC_DAY = 86400000;
 
         const HISTORY_KEY = 'gh_release_stats_history';
+        const CHART_VIEW_KEY = 'gh_release_stats_chart_view';
 
         function getHistory() {
             const history = localStorage.getItem(HISTORY_KEY);
@@ -222,6 +223,7 @@
 
         window.addEventListener('DOMContentLoaded', () => {
             renderHistory();
+            restoreChartView();
             return loadRepoFromURL();
         });
         window.addEventListener('popstate', loadRepoFromURL);
@@ -540,8 +542,25 @@
             }
         }
 
-        function selectChartView(view) {
+        function restoreChartView() {
+            let savedView;
+            try {
+                savedView = localStorage.getItem(CHART_VIEW_KEY);
+            } catch (_) {
+                // Storage may be unavailable in a restricted browsing session.
+            }
+            selectChartView(savedView === 'date' ? 'date' : 'release', false);
+        }
+
+        function selectChartView(view, remember = true) {
             chartView = view;
+            if (remember) {
+                try {
+                    localStorage.setItem(CHART_VIEW_KEY, view);
+                } catch (_) {
+                    // View switching still works without persistent storage.
+                }
+            }
             for (const [id, value] of [['viewRelease', 'release'], ['viewDate', 'date']]) {
                 const button = document.getElementById(id);
                 const selected = view === value;
