@@ -304,6 +304,27 @@
             return { dates, points };
         }
 
+        const chartCrosshair = {
+            id: 'chartCrosshair',
+            afterDatasetsDraw(chart) {
+                const active = chart.getActiveElements()[0];
+                if (!active) return;
+                const { x } = active.element;
+                const { top, bottom, left, right } = chart.chartArea;
+                if (!Number.isFinite(x) || x < left || x > right) return;
+                const ctx = chart.ctx;
+                ctx.save();
+                ctx.setLineDash([4, 4]);
+                ctx.strokeStyle = 'rgba(153, 102, 255, 0.7)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(x, top);
+                ctx.lineTo(x, bottom);
+                ctx.stroke();
+                ctx.restore();
+            }
+        };
+
         function updateChart(data) {
             const lastN = 6;
             const releaseLabels = data.map(r => r.tagName).reverse().slice(-lastN);
@@ -347,7 +368,8 @@
             chart = new Chart(ctx, {
                 type: 'line',
                 data: { labels: releaseLabels, datasets },
-                options: getChartOptions('Release Tags', 'Downloads per Release (including estimated daily average)')
+                options: getChartOptions('Release Tags', 'Downloads per Release (including estimated daily average)'),
+                plugins: [chartCrosshair]
             });
         }
 
@@ -383,6 +405,7 @@
             return {
                 responsive: true,
                 maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false, axis: 'x' },
                 scales,
                 plugins: {
                     legend: {
@@ -426,6 +449,9 @@
             const options = getChartOptions('Date (UTC)', 'Estimated Daily Downloads by Release Period', 'Estimated Downloads per Day', false);
             options.plugins.tooltip = {
                 callbacks: {
+                    label(context) {
+                        return `Est. daily downloads: ${context.parsed.y.toFixed(2)}`;
+                    },
                     afterLabel(context) {
                         const group = points[context.dataIndex];
                         return group ? [
@@ -451,7 +477,8 @@
                         pointHoverRadius: 4
                     }]
                 },
-                options
+                options,
+                plugins: [chartCrosshair]
             });
         }
 
