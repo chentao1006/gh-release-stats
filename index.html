@@ -62,30 +62,27 @@
                     </div>
                     <div id="chartSection" class="mb-8 hidden flex flex-col">
                         <h2 class="text-xl font-semibold text-gray-900 mb-4">Downloads for Latest Releases</h2>
-                        <p class="text-sm text-gray-600 mb-2">Estimated daily average is total downloads divided by days since publication. Date view repeats the average of the loaded releases' estimates across the selected range; historical daily counts are not available.</p>
-                        <div class="flex flex-col sm:flex-row sm:items-end gap-3 mb-3">
-                            <label class="text-sm text-gray-700">
-                                View
-                                <select id="chartView" class="block mt-1 px-3 py-2 border border-gray-300 rounded-md bg-white">
-                                    <option value="release">By release</option>
-                                    <option value="date">By date</option>
-                                </select>
-                            </label>
-                            <div id="dateRange" class="hidden flex flex-col sm:flex-row gap-3">
-                                <label class="text-sm text-gray-700">
+                        <p class="text-sm text-gray-600 mb-2">Estimated daily averages use each release’s cumulative downloads divided by the days until the next release (or through today for the latest release). Older releases may receive downloads after a newer release, so these are estimates, not historical daily counts.</p>
+                        <div class="flex flex-wrap items-center gap-3 mb-3">
+                            <div role="group" aria-label="Chart view" class="inline-flex rounded-md border border-gray-300 bg-gray-100 p-0.5 shrink-0">
+                                <button type="button" id="viewRelease" aria-pressed="true" class="px-3 py-2 text-sm font-medium rounded bg-blue-600 text-white whitespace-nowrap">By release</button>
+                                <button type="button" id="viewDate" aria-pressed="false" class="px-3 py-2 text-sm font-medium rounded text-gray-700 whitespace-nowrap">By date</button>
+                            </div>
+                            <div id="dateRange" class="hidden flex flex-wrap items-center gap-3">
+                                <label class="text-sm text-gray-700 flex items-center gap-2 whitespace-nowrap">
                                     From
-                                    <input id="startDate" type="date" class="block mt-1 px-3 py-2 border border-gray-300 rounded-md bg-white">
+                                    <input id="startDate" type="date" class="px-3 py-2 border border-gray-300 rounded-md bg-white">
                                 </label>
-                                <label class="text-sm text-gray-700">
+                                <label class="text-sm text-gray-700 flex items-center gap-2 whitespace-nowrap">
                                     To
-                                    <input id="endDate" type="date" class="block mt-1 px-3 py-2 border border-gray-300 rounded-md bg-white">
+                                    <input id="endDate" type="date" class="px-3 py-2 border border-gray-300 rounded-md bg-white">
                                 </label>
                             </div>
                         </div>
                         <p id="dateRangeError" class="hidden text-sm text-red-600 mb-2">Start date must be on or before end date.</p>
-                        <div class="p-4 max-h-96 w-full bg-white border border-gray-300 rounded-md">
+                        <div class="p-4 w-full bg-white border border-gray-300 rounded-md">
                             <button id="toggleLegendButton" class="text-sm p-1 px-2 m-1 bg-gray-100 border border-gray-300 rounded-md">Toggle Legend</button>
-                            <canvas id="releaseChart"></canvas>
+                            <div class="relative h-80 w-full"><canvas id="releaseChart"></canvas></div>
                         </div>
                     </div>
                     <div id="tableSection" class="hidden">
@@ -126,6 +123,9 @@
     <script>
         let chart;
         let releaseData;
+        let chartView = 'release';
+        let requestId = 0;
+        const UTC_DAY = 86400000;
 
         const HISTORY_KEY = 'gh_release_stats_history';
 
@@ -157,7 +157,7 @@
 
         function loadFromHistory(repo) {
             document.getElementById('repoInput').value = repo;
-            trackReleases();
+            return trackReleases();
         }
 
         function renderHistory() {
@@ -197,9 +197,34 @@
             });
         }
 
+        function isValidRepo(repo) {
+            return /^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/.test(repo) && !/\/\.{1,2}$/.test(repo);
+        }
+
+        function updateRepoURL(repo) {
+            const url = new URL(window.location.href);
+            if (url.searchParams.get('repo') === repo) return;
+            url.searchParams.set('repo', repo);
+            window.history.pushState(null, '', url);
+        }
+
+        function loadRepoFromURL() {
+            const repo = new URL(window.location.href).searchParams.get('repo') || '';
+            document.getElementById('repoInput').value = repo;
+            // Clear the previous repository while restoring a history entry.
+            requestId++;
+            if (chart) { chart.destroy(); chart = null; }
+            releaseData = null;
+            document.getElementById('chartSection').classList.add('hidden');
+            document.getElementById('tableSection').classList.add('hidden');
+            if (isValidRepo(repo)) return trackReleases({ updateURL: false });
+        }
+
         window.addEventListener('DOMContentLoaded', () => {
             renderHistory();
+            return loadRepoFromURL();
         });
+        window.addEventListener('popstate', loadRepoFromURL);
 
         document.getElementById('repoInput').addEventListener('keypress', function(event) {
             if (event.key === 'Enter') {
@@ -209,35 +234,72 @@
         });
 
         async function fetchReleases(repo) {
-            const url = `https://api.github.com/repos/${repo}/releases`;
-            const response = await fetch(url);
-            if (!response.ok) throw new Error('Failed to fetch releases');
-            return await response.json();
+            const releases = [];
+            let url = `https://api.github.com/repos/${repo}/releases?per_page=100`;
+            while (url) {
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('Failed to fetch releases');
+                releases.push(...await response.json());
+                const next = (response.headers.get('Link') || '').match(/<([^>]+)>; rel="next"/);
+                url = next ? next[1] : null;
+            }
+            return releases;
         }
 
-        function processReleaseData(releases) {
-            return releases.map(release => {
-                const totalDownloads = release.assets.reduce((sum, asset) => sum + asset.download_count, 0);
-                const publishedAt = new Date(release.published_at);
-                const releaseDate = publishedAt.toISOString().split('T')[0];
-                const today = new Date();
-                const utcDay = 24 * 60 * 60 * 1000;
-                const releaseDays = Math.max(1, Math.floor((
-                    Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) -
-                    Date.UTC(publishedAt.getUTCFullYear(), publishedAt.getUTCMonth(), publishedAt.getUTCDate())
-                ) / utcDay) + 1);
-                return {
-                    date: releaseDate,
+        function dayNumber(date) {
+            return Date.parse(`${date}T00:00:00Z`) / UTC_DAY;
+        }
+
+        function processReleaseData(releases, today = new Date().toISOString().slice(0, 10)) {
+            const data = releases.filter(release => release.published_at && !release.draft)
+                .map(release => ({
+                    date: new Date(release.published_at).toISOString().slice(0, 10),
                     tagName: release.tag_name,
                     releaseName: release.name || `Release ${release.tag_name}`,
                     assets: release.assets.map(asset => ({
                         name: asset.name,
                         downloadCount: asset.download_count
                     })),
-                    totalDownloads,
-                    estimatedDailyDownloads: totalDownloads / releaseDays
-                };
-            });
+                    totalDownloads: release.assets.reduce((sum, asset) => sum + asset.download_count, 0)
+                }))
+                .filter(release => release.date <= today)
+                .sort((a, b) => b.date.localeCompare(a.date));
+
+            const days = [...new Set(data.map(release => release.date))];
+            const periods = new Map(days.map((date, i) => [
+                date, Math.max(1, (i === 0 ? dayNumber(today) + 1 : dayNumber(days[i - 1])) - dayNumber(date))
+            ]));
+            return data.map(release => ({
+                ...release,
+                periodDays: periods.get(release.date),
+                estimatedDailyDownloads: release.totalDownloads / periods.get(release.date)
+            }));
+        }
+
+        // A calendar day belongs to its most recent release date. If multiple
+        // releases occurred on that UTC date, their estimates are added.
+        // Filtering dates clips the chart but does not recalculate period averages.
+        function buildDateSeries(data, startDate, endDate) {
+            const groups = new Map();
+            for (const release of data) {
+                const group = groups.get(release.date) || { date: release.date, rate: 0, tags: [], downloads: 0, periodDays: release.periodDays };
+                group.rate += release.estimatedDailyDownloads;
+                group.tags.push(release.tagName);
+                group.downloads += release.totalDownloads;
+                groups.set(release.date, group);
+            }
+            const periods = [...groups.values()].sort((a, b) => a.date.localeCompare(b.date));
+            const dates = [];
+            const points = [];
+            let i = -1;
+            for (let day = dayNumber(startDate); day <= dayNumber(endDate); day++) {
+                const date = new Date(day * UTC_DAY).toISOString().slice(0, 10);
+                while (i + 1 < periods.length && periods[i + 1].date <= date) i++;
+                dates.push(date);
+                const group = periods[i];
+                points.push(group && day < dayNumber(group.date) + group.periodDays ? group : null);
+            }
+            return { dates, points };
         }
 
         function updateChart(data) {
@@ -355,45 +417,45 @@
             }
             rangeError.classList.add('hidden');
 
-            const averageDailyDownloads = data.length
-                ? data.reduce((sum, release) => sum + release.estimatedDailyDownloads, 0) / data.length
-                : 0;
-            const dates = [];
-            const date = new Date(`${startDate}T00:00:00Z`);
-            const lastDate = new Date(`${endDate}T00:00:00Z`);
-            while (date <= lastDate) {
-                dates.push(date.toISOString().slice(0, 10));
-                date.setUTCDate(date.getUTCDate() + 1);
-            }
+            const { dates, points } = buildDateSeries(data, startDate, endDate);
 
             if (chart) chart.destroy();
             const ctx = document.getElementById('releaseChart').getContext('2d');
+            const options = getChartOptions('Date (UTC)', 'Estimated Daily Downloads by Release Period', 'Estimated Downloads per Day', false);
+            options.plugins.tooltip = {
+                callbacks: {
+                    afterLabel(context) {
+                        const group = points[context.dataIndex];
+                        return group ? [
+                            `Release: ${group.tags.join(', ')} (${group.date})`,
+                            `${group.downloads} cumulative downloads / ${group.periodDays} days`
+                        ] : [];
+                    }
+                }
+            };
             chart = new Chart(ctx, {
                 type: 'line',
                 data: {
                     labels: dates,
                     datasets: [{
                         label: 'Estimated Daily Average',
-                        data: dates.map(() => averageDailyDownloads),
+                        data: points.map(point => point ? point.rate : null),
                         borderColor: 'rgb(153, 102, 255)',
                         backgroundColor: 'rgba(153, 102, 255, 0.15)',
                         fill: false,
+                        stepped: 'after',
                         borderWidth: 2,
-                        pointRadius: 2
+                        pointRadius: 0,
+                        pointHoverRadius: 4
                     }]
                 },
-                options: getChartOptions(
-                    'Date',
-                    'Average Estimated Daily Downloads',
-                    'Average Downloads per Day',
-                    false
-                )
+                options
             });
         }
 
         function renderSelectedChart() {
             if (!releaseData) return;
-            const dateView = document.getElementById('chartView').value === 'date';
+            const dateView = chartView === 'date';
             document.getElementById('dateRange').classList.toggle('hidden', !dateView);
             if (dateView) {
                 updateDateChart(releaseData);
@@ -421,28 +483,31 @@
             data.forEach(release => {
                 release.assets.forEach(asset => {
                     const row = tableBody.insertRow();
-                    row.innerHTML = `
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${release.date}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${release.tagName}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${release.releaseName}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${asset.name}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${asset.downloadCount}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${release.totalDownloads}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${release.estimatedDailyDownloads.toFixed(2)}</td>
-                    `;
+                    const values = [
+                        release.date, release.tagName, release.releaseName, asset.name,
+                        asset.downloadCount, release.totalDownloads, release.estimatedDailyDownloads.toFixed(2)
+                    ];
+                    values.forEach((value, i) => {
+                        const cell = row.insertCell();
+                        cell.className = 'px-6 py-4 whitespace-nowrap text-sm ' +
+                            (i === 1 ? 'font-medium text-gray-900' : 'text-gray-500');
+                        cell.textContent = value;
+                    });
                 });
             });
         }
 
-        async function trackReleases() {
-            const repo = document.getElementById('repoInput').value;
-            if (!repo) {
+        async function trackReleases({ updateURL = true } = {}) {
+            const repo = document.getElementById('repoInput').value.trim();
+            if (!isValidRepo(repo)) {
                 alert('Please enter a repository in the format username/repository');
                 return;
             }
 
+            const currentRequest = ++requestId;
             try {
                 const releases = await fetchReleases(repo);
+                if (currentRequest !== requestId) return;
                 releaseData = processReleaseData(releases);
                 const dates = releaseData.map(release => release.date).sort();
                 if (dates.length) {
@@ -459,22 +524,36 @@
                     document.getElementById('startDate').value = '';
                     document.getElementById('endDate').value = '';
                 }
-                renderSelectedChart();
-                updateTable(releaseData);
-                
-                // Show the chart and table sections
                 document.getElementById('chartSection').classList.remove('hidden');
                 document.getElementById('tableSection').classList.remove('hidden');
+                renderSelectedChart();
+                updateTable(releaseData);
 
+                if (updateURL) updateRepoURL(repo);
+                document.getElementById('repoInput').value = repo;
                 // Save to history upon success
                 saveToHistory(repo);
             } catch (error) {
+                if (currentRequest !== requestId) return;
                 console.error('Error:', error);
                 alert('Failed to fetch release data. Check the console for details.');
             }
         }
 
-        document.getElementById('chartView').addEventListener('change', renderSelectedChart);
+        function selectChartView(view) {
+            chartView = view;
+            for (const [id, value] of [['viewRelease', 'release'], ['viewDate', 'date']]) {
+                const button = document.getElementById(id);
+                const selected = view === value;
+                button.setAttribute('aria-pressed', String(selected));
+                button.classList.toggle('bg-blue-600', selected);
+                button.classList.toggle('text-white', selected);
+                button.classList.toggle('text-gray-700', !selected);
+            }
+            renderSelectedChart();
+        }
+        document.getElementById('viewRelease').addEventListener('click', () => selectChartView('release'));
+        document.getElementById('viewDate').addEventListener('click', () => selectChartView('date'));
         document.getElementById('startDate').addEventListener('change', renderSelectedChart);
         document.getElementById('endDate').addEventListener('change', renderSelectedChart);
 
