@@ -13,6 +13,7 @@ function element(id) {
 }
 let rendered;
 const ctx = vm.createContext({console, Date, document:{getElementById:element},window:{addEventListener(){}}, Chart: class {constructor(_, config){ rendered=config; this.options=config.options;} destroy(){} update(){} }});
+ctx.Chart.Tooltip = {positioners:{}};
 vm.runInContext(code, ctx);
 const fixture = [
   {published_at:'2026-12-21T21:00:00Z',tag_name:'v1.3.7',assets:[{name:'app.dmg',download_count:13}]},
@@ -49,6 +50,9 @@ assert.equal(rendered.data.datasets[0].data.at(-1),6.5);
 assert.equal(rendered.options.interaction.mode,'index');
 assert.equal(rendered.options.interaction.intersect,false);
 assert.equal(rendered.options.interaction.axis,'x');
+assert.equal(rendered.options.plugins.tooltip.position,'cursor');
+assert.equal(rendered.options.plugins.tooltip.yAlign,'center');
+assert.equal(rendered.options.plugins.tooltip.caretPadding,12);
 assert.equal(rendered.options.plugins.tooltip.callbacks.label({parsed:{y:93/13}}),'Est. daily downloads: 7.15');
 assert.match(rendered.options.plugins.tooltip.callbacks.afterLabel({dataIndex:1})[0],/v1.3.6/);
 assert.match(rendered.options.plugins.tooltip.callbacks.afterLabel({dataIndex:1})[1],/93 cumulative downloads \/ 13 days/);
@@ -61,7 +65,11 @@ assert.deepEqual(drawCalls.find(call=>call[0]==='lineTo'),['lineTo',100,200]);
 const count=drawCalls.length;
 crosshair.afterDatasetsDraw({getActiveElements:()=>[],ctx:mockCanvas});
 assert.equal(drawCalls.length,count);
-console.log('PASS: hover without intersection, daily estimate, version and crosshair');
+const cursorPosition=ctx.Chart.Tooltip.positioners.cursor([{element:{x:3,y:9}}],{x:150,y:20});
+assert.equal(cursorPosition.x,150);
+assert.equal(cursorPosition.y,20);
+assert.equal(ctx.Chart.Tooltip.positioners.cursor([], {x:150,y:20}),false);
+console.log('PASS: hover without intersection, cursor-positioned tooltip, daily estimate, version and crosshair');
 element('viewRelease').handlers.click();
 assert.equal(element('viewRelease').attrs['aria-pressed'],'true');
 assert.equal(element('dateRange').classList.contains('hidden'),true);
@@ -69,6 +77,9 @@ assert.equal(rendered.data.datasets.length,3);
 assert.equal(rendered.options.interaction.mode,'index');
 assert.equal(rendered.options.interaction.intersect,false);
 assert.equal(rendered.options.interaction.axis,'x');
+assert.equal(rendered.options.plugins.tooltip.position,'cursor');
+assert.equal(rendered.options.plugins.tooltip.yAlign,'center');
+assert.equal(rendered.options.plugins.tooltip.caretPadding,12);
 assert.equal(rendered.plugins[0],crosshair);
 assert.equal(run("buildDateSeries([], '2026-12-01','2026-12-01')").points[0],null);
 console.log('PASS: date boundaries, partial range, same-day releases, missing days, chart view switching');

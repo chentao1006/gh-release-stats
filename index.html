@@ -304,6 +304,13 @@
             return { dates, points };
         }
 
+        // Use the pointer coordinates rather than the selected point to
+        // keep the tooltip away from the plotted curve when moving vertically.
+        Chart.Tooltip.positioners.cursor = function(elements, eventPosition) {
+            if (!elements.length || !eventPosition) return false;
+            return { x: eventPosition.x, y: eventPosition.y };
+        };
+
         const chartCrosshair = {
             id: 'chartCrosshair',
             afterDatasetsDraw(chart) {
@@ -408,6 +415,12 @@
                 interaction: { mode: 'index', intersect: false, axis: 'x' },
                 scales,
                 plugins: {
+                    tooltip: {
+                        position: 'cursor',
+                        yAlign: 'center',
+                        caretPadding: 12,
+                        animation: false
+                    },
                     legend: {
                         display: false,
                         position: 'top'
@@ -447,18 +460,16 @@
             if (chart) chart.destroy();
             const ctx = document.getElementById('releaseChart').getContext('2d');
             const options = getChartOptions('Date (UTC)', 'Estimated Daily Downloads by Release Period', 'Estimated Downloads per Day', false);
-            options.plugins.tooltip = {
-                callbacks: {
-                    label(context) {
-                        return `Est. daily downloads: ${context.parsed.y.toFixed(2)}`;
-                    },
-                    afterLabel(context) {
-                        const group = points[context.dataIndex];
-                        return group ? [
-                            `Release: ${group.tags.join(', ')} (${group.date})`,
-                            `${group.downloads} cumulative downloads / ${group.periodDays} days`
-                        ] : [];
-                    }
+            options.plugins.tooltip.callbacks = {
+                label(context) {
+                    return `Est. daily downloads: ${context.parsed.y.toFixed(2)}`;
+                },
+                afterLabel(context) {
+                    const group = points[context.dataIndex];
+                    return group ? [
+                        `Release: ${group.tags.join(', ')} (${group.date})`,
+                        `${group.downloads} cumulative downloads / ${group.periodDays} days`
+                    ] : [];
                 }
             };
             chart = new Chart(ctx, {
